@@ -1,29 +1,38 @@
 # Favorite Streamers API by Sebas
 
-REST API built with **FastAPI** to manage users and their favorite Twitch streamers (via the Twitch Helix API). There is **no database**: all data is persisted in local JSON files under `app/storage/data/`.
+REST API built with **Django** and **SQLite** to manage users and their favorite Twitch streamers (via the Twitch Helix API). Client-server communication uses **JSON** exclusively, with explicit data validation and unified JSON error handling.
 
 ## Architecture
 
 ```
-app/
-├── main.py              # App factory, routers, logging
-├── core/                # config (env vars), exceptions + handlers, DI providers, utils
-├── models/              # Stored record models (User, FavoriteStreamer)
-├── schemas/             # Request/response Pydantic schemas
-├── routers/             # HTTP layer (users, favorite_streamers, twitch)
-├── services/            # Business logic (user, twitch, favorite streamer)
-└── storage/
-    ├── json_repository.py   # Thread-safe JSON store (atomic writes, UTF-8)
-    └── data/                # users.json, favorite_streamers.json
+.
+├── manage.py
+├── config/                    # Django project settings, root URLs, WSGI/ASGI
+│   ├── settings.py
+│   ├── urls.py
+│   ├── wsgi.py
+│   └── asgi.py
+├── streamers/                 # Main Django app
+│   ├── models.py              # SQLite ORM models (User, FavoriteStreamer)
+│   ├── admin.py               # Django Admin registration
+│   ├── exceptions.py          # Domain exceptions (400, 404, 409, 422, 500, 502, 503)
+│   ├── middleware.py          # Global JSON error handling middleware & response helpers
+│   ├── validators.py          # JSON body & query parameter validation
+│   ├── views.py               # HTTP JSON API views
+│   ├── urls.py                # Endpoint routes
+│   ├── tests/                 # Test suite (models, validators, API, Twitch mocked)
+│   ├── migrations/            # Database schema migrations
+│   └── services/              # Business logic (user, twitch, favorite streamer)
+├── db.sqlite3                 # SQLite database (auto-created by migrate)
+├── requirements.txt
+└── .env.example
 ```
 
-Layers: routers → services → repositories / Twitch client. Dependencies are injected with FastAPI `Depends`.
-
-`JsonRepository` creates missing files, treats empty files as `[]`, refuses to overwrite malformed JSON (returns a generic 500), writes via temp file + `os.replace`, and guards access with a re-entrant lock.
+Layers: views → validators / services → Django ORM (SQLite) / Twitch Helix client.
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.12+ (tested on Python 3.14)
 - A Twitch developer application (only for the Twitch features)
 
 ## Installation
@@ -33,6 +42,7 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows  (Linux/macOS: source .venv/bin/activate)
 pip install -r requirements.txt
 copy .env.example .env        # Linux/macOS: cp .env.example .env
+python manage.py migrate
 ```
 
 ## Configuration
@@ -40,12 +50,14 @@ copy .env.example .env        # Linux/macOS: cp .env.example .env
 | Variable | Description |
 |---|---|
 | `APP_NAME`, `APP_VERSION`, `APP_ENV` | Application metadata |
-| `DEBUG` | `true` enables debug logging |
+| `DEBUG` | `true` enables debug mode and debug logging |
+| `DJANGO_SECRET_KEY` | Django secret key (use a strong value in production) |
+| `ALLOWED_HOSTS` | Comma-separated allowed hosts (default: `localhost,127.0.0.1,testserver`) |
+| `SQLITE_DB_PATH` | Optional; overrides the SQLite database file path (default: `./db.sqlite3`) |
 | `TWITCH_CLIENT_ID` | Twitch application client ID |
 | `TWITCH_CLIENT_SECRET` | Twitch application client secret |
-| `DATA_DIR` | Optional; overrides the JSON storage directory |
 
-`.env` is git-ignored. Never commit credentials.
+`.env` and `db.sqlite3` are git-ignored. Never commit credentials or database files.
 
 ### Getting Twitch credentials
 
@@ -54,20 +66,32 @@ copy .env.example .env        # Linux/macOS: cp .env.example .env
 3. Open the app's **Manage** page, copy the **Client ID** and generate a **New Secret**.
 4. Put both in `.env`.
 
-The API uses the OAuth *Client Credentials* flow; the app token is cached in memory until shortly before it expires and refreshed automatically (also once on a 401 from Twitch).
+The API uses the OAuth *Client Credentials* flow; the app token is cached in memory (thread-safe) until shortly before it expires and refreshed automatically (also once on a 401 from Twitch).
 
 ## Running
 
 ```bash
-uvicorn app.main:app --reload
+python manage.py runserver
 ```
 
-- Swagger UI: <http://localhost:8000/docs>
+Default URL: <http://127.0.0.1:8000>
+
+- Swagger UI: <http://127.0.0.1:8000/> (también en <http://127.0.0.1:8000/docs>)
+- OpenAPI schema: <http://127.0.0.1:8000/openapi.json>
+- Health check: <http://127.0.0.1:8000/health>
+- Django Admin: <http://127.0.0.1:8000/admin/>
+
+## Running Tests
+
+```bash
+python manage.py test
+```
 
 ## Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
+| GET | `/health` | Health check |
 | POST | `/api/users` | Create user (201) |
 | GET | `/api/users` | List users |
 | GET | `/api/users/{user_id}` | Get user |
@@ -81,11 +105,11 @@ uvicorn app.main:app --reload
 | GET | `/api/users/{user_id}/streamers/live` | Favorites currently live |
 | DELETE | `/api/users/{user_id}/streamers/{twitch_id}` | Remove favorite (204) |
 
-Status codes: 200, 201, 204, 404 (not found), 409 (duplicate), 422 (validation), 500 (internal/storage), 502 (Twitch auth/API failure), 503 (Twitch unavailable or not configured).
+Status codes: 200, 201, 204, 400 (invalid JSON), 404 (not found), 405 (method not allowed), 409 (duplicate), 422 (validation), 500 (internal/database), 502 (Twitch auth/API failure), 503 (Twitch unavailable or not configured).
 
 ### Response format
 
-All responses use `{"success", "message", "data"}`; errors have `success: false`, `data: null` (422 adds an `errors` list). Internal details, paths and secrets are never returned.
+All API responses use `{"success", "message", "data"}`; errors have `success: false`, `data: null` (422 adds an `errors` list). Internal details, paths, stack traces, and secrets are never returned.
 
 ### Examples
 
@@ -144,3 +168,4 @@ Fields Twitch does not return (e.g. when offline) are `null`.
     "added_at": "2026-11-22T10:05:00Z"
   }
 }
+```
