@@ -153,6 +153,33 @@ class FavoritesAndTwitchApiTests(TestCase):
             search_res = self.client.get("/api/twitch/search?username=el%20mariana")
             self.assertEqual(search_res.status_code, 200)
 
+    def test_twitch_search_limit_param_forwarded_and_validated(self) -> None:
+        seen_first: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/helix/search/channels":
+                seen_first.append(request.url.params.get("first"))
+            return self._twitch_handler(request)
+
+        with patch("streamers.views.get_twitch_service", return_value=self._service(handler)):
+            res_default = self.client.get("/api/twitch/search?username=ninja")
+            self.assertEqual(res_default.status_code, 200)
+
+            res_custom = self.client.get("/api/twitch/search?username=ninja&limit=5")
+            self.assertEqual(res_custom.status_code, 200)
+
+            for bad_url in (
+                "/api/twitch/search?username=ninja&limit=0",
+                "/api/twitch/search?username=ninja&limit=101",
+                "/api/twitch/search?username=ninja&limit=abc",
+            ):
+                with self.subTest(url=bad_url):
+                    res_bad = self.client.get(bad_url)
+                    self.assertEqual(res_bad.status_code, 422)
+                    self.assertEqual(res_bad.json()["errors"][0]["field"], "limit")
+
+        self.assertEqual(seen_first, ["20", "5"])
+
     def test_favorites_full_flow_and_live_filtering(self) -> None:
         with patch("streamers.views.get_twitch_service", return_value=self._service()):
             # Empty list initially

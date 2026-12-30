@@ -12,7 +12,7 @@ from streamers.services.user_service import UserService
 from streamers.validators import (
     parse_json_body,
     validate_favorite_streamer_payload,
-    validate_search_query,
+    validate_search_params,
     validate_twitch_username,
     validate_user_payload,
 )
@@ -144,8 +144,8 @@ class TwitchSearchView(View):
 
     @api_summary("Buscar canales en Twitch")
     def get(self, request: HttpRequest) -> JsonResponse:
-        query = validate_search_query(request)
-        results = get_twitch_service().search_streamers(query)
+        query, limit = validate_search_params(request)
+        results = get_twitch_service().search_streamers(query, limit=limit)
         return json_response(
             data=[r.to_dict() for r in results],
             message="Search completed successfully",

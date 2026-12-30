@@ -3,6 +3,14 @@ from typing import Any, TypeVar
 
 from django.conf import settings
 
+from streamers.validators import (
+    SEARCH_LIMIT_DEFAULT,
+    SEARCH_LIMIT_MAX,
+    SEARCH_LIMIT_MIN,
+    TWITCH_USERNAME_MAX_LENGTH,
+    TWITCH_USERNAME_PATTERN,
+)
+
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 
@@ -95,7 +103,13 @@ def build_openapi_schema() -> dict[str, Any]:
         "type": "object",
         "required": ["username"],
         "properties": {
-            "username": {"type": "string", "minLength": 1, "maxLength": 50, "example": "rubius"},
+            "username": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": TWITCH_USERNAME_MAX_LENGTH,
+                "pattern": TWITCH_USERNAME_PATTERN,
+                "example": "rubius",
+            },
         },
     }
 
@@ -169,8 +183,13 @@ def build_openapi_schema() -> dict[str, Any]:
         "name": "username",
         "in": "path",
         "required": True,
-        "schema": {"type": "string"},
-        "description": "Login de Twitch del streamer",
+        "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": TWITCH_USERNAME_MAX_LENGTH,
+            "pattern": TWITCH_USERNAME_PATTERN,
+        },
+        "description": "Login de Twitch del streamer (solo letras, números y guion bajo)",
     }
 
     return {
@@ -424,7 +443,19 @@ def build_openapi_schema() -> dict[str, Any]:
                             "required": True,
                             "schema": {"type": "string", "minLength": 1, "maxLength": 100},
                             "description": "Nombre o término de búsqueda del canal",
-                        }
+                        },
+                        {
+                            "name": "limit",
+                            "in": "query",
+                            "required": False,
+                            "schema": {
+                                "type": "integer",
+                                "minimum": SEARCH_LIMIT_MIN,
+                                "maximum": SEARCH_LIMIT_MAX,
+                                "default": SEARCH_LIMIT_DEFAULT,
+                            },
+                            "description": "Cantidad máxima de resultados a devolver (1 a 100)",
+                        },
                     ],
                     "responses": {
                         "200": {
