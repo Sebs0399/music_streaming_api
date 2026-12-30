@@ -4,6 +4,8 @@ from streamers.exceptions import BadRequestError, ValidationApiError
 from streamers.validators import (
     parse_json_body,
     validate_favorite_streamer_payload,
+    validate_search_limit,
+    validate_search_params,
     validate_search_query,
     validate_twitch_username,
     validate_user_payload,
@@ -109,6 +111,7 @@ class ValidatorUnitTests(SimpleTestCase):
             {"username": 99},
             {"username": "   "},
             {"username": "el mariana"},
+            {"username": "a" * 26},
             {"username": "a" * 51},
         ):
             with self.subTest(payload=bad):
@@ -132,4 +135,28 @@ class ValidatorUnitTests(SimpleTestCase):
                 with self.assertRaises(ValidationApiError) as ctx:
                     validate_search_query(req)
                 self.assertEqual(ctx.exception.errors[0]["field"], "username")
+
+    def test_validate_search_limit_and_combined_params(self) -> None:
+        default_req = self.factory.get("/api/twitch/search", {"username": "ninja"})
+        self.assertEqual(validate_search_limit(default_req), 20)
+        self.assertEqual(validate_search_params(default_req), ("ninja", 20))
+
+        for raw, expected in (("1", 1), (" 15 ", 15), ("100", 100)):
+            with self.subTest(limit=raw):
+                req = self.factory.get("/api/twitch/search", {"username": "ninja", "limit": raw})
+                self.assertEqual(validate_search_params(req), ("ninja", expected))
+
+        for bad_limit in ("", "   ", "abc", "2.5", "0", "-5", "101"):
+            with self.subTest(bad_limit=bad_limit):
+                req = self.factory.get(
+                    "/api/twitch/search", {"username": "ninja", "limit": bad_limit}
+                )
+                with self.assertRaises(ValidationApiError) as ctx:
+                    validate_search_limit(req)
+                self.assertEqual(ctx.exception.errors[0]["field"], "limit")
+
+        both_bad = self.factory.get("/api/twitch/search", {"limit": "200"})
+        with self.assertRaises(ValidationApiError) as both_ctx:
+            validate_search_params(both_bad)
+        self.assertEqual({e["field"] for e in both_ctx.exception.errors}, {"username", "limit"})
 
