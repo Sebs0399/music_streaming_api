@@ -99,6 +99,38 @@ def build_openapi_schema() -> dict[str, Any]:
         },
     }
 
+    register_input_schema: dict[str, Any] = {
+        "type": "object",
+        "required": ["name", "email", "age", "password"],
+        "properties": {
+            "name": {"type": "string", "minLength": 1, "maxLength": 100, "example": "Sebastián"},
+            "email": {"type": "string", "format": "email", "maxLength": 254, "example": "sebastian@example.com"},
+            "age": {"type": "integer", "minimum": 0, "maximum": 150, "example": 27},
+            "password": {"type": "string", "minLength": 8, "maxLength": 128, "example": "MiClaveSegura123"},
+        },
+    }
+
+    login_input_schema: dict[str, Any] = {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+            "email": {"type": "string", "format": "email", "example": "sebastian@example.com"},
+            "password": {"type": "string", "example": "MiClaveSegura123"},
+        },
+    }
+
+    auth_response_data_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "user": user_schema,
+            "access_token": {"type": "string"},
+            "token_type": {"type": "string", "example": "Bearer"},
+            "expires_in": {"type": "integer", "example": 3600},
+        },
+    }
+
+    bearer_security = [{"BearerAuth": []}]
+
     favorite_input_schema: dict[str, Any] = {
         "type": "object",
         "required": ["username"],
@@ -202,10 +234,20 @@ def build_openapi_schema() -> dict[str, Any]:
                 "streamers favoritos de Twitch (integración con Twitch Helix API)."
             ),
         },
+        "components": {
+            "securitySchemes": {
+                "BearerAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "bearerFormat": "JWT",
+                }
+            }
+        },
         "tags": [
             {"name": "Health", "description": "Estado del servicio"},
-            {"name": "Users", "description": "CRUD de usuarios"},
-            {"name": "Favorite Streamers", "description": "Gestión de streamers favoritos por usuario"},
+            {"name": "Auth", "description": "Registro, login y perfil autenticado (JWT)"},
+            {"name": "Users", "description": "CRUD de usuarios (protegido con JWT)"},
+            {"name": "Favorite Streamers", "description": "Gestión de streamers favoritos por usuario (protegido con JWT)"},
             {"name": "Twitch", "description": "Consultas en tiempo real a Twitch Helix API"},
         ],
         "paths": {
@@ -228,13 +270,88 @@ def build_openapi_schema() -> dict[str, Any]:
                     },
                 }
             },
+            "/api/auth/register": {
+                "post": {
+                    "tags": ["Auth"],
+                    "summary": _get_summary(
+                        views.AuthRegisterView, "post", "Registrar usuario y obtener JWT"
+                    ),
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": register_input_schema}},
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Usuario registrado con token JWT",
+                            "content": {
+                                "application/json": {
+                                    "schema": _api_response_schema(
+                                        auth_response_data_schema,
+                                        "User registered successfully",
+                                    )
+                                }
+                            },
+                        },
+                        "400": _error_response("Request body must be valid JSON"),
+                        "409": _error_response("A user with this email already exists"),
+                        "422": _error_response("Validation error", include_errors=True),
+                    },
+                }
+            },
+            "/api/auth/login": {
+                "post": {
+                    "tags": ["Auth"],
+                    "summary": _get_summary(views.AuthLoginView, "post", "Iniciar sesión y obtener JWT"),
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": login_input_schema}},
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "Login exitoso con token JWT",
+                            "content": {
+                                "application/json": {
+                                    "schema": _api_response_schema(
+                                        auth_response_data_schema, "Login successful"
+                                    )
+                                }
+                            },
+                        },
+                        "400": _error_response("Request body must be valid JSON"),
+                        "401": _error_response("Invalid email or password"),
+                        "422": _error_response("Validation error", include_errors=True),
+                    },
+                }
+            },
+            "/api/auth/me": {
+                "get": {
+                    "tags": ["Auth"],
+                    "security": bearer_security,
+                    "summary": _get_summary(views.AuthMeView, "get", "Obtener usuario autenticado"),
+                    "responses": {
+                        "200": {
+                            "description": "Perfil del usuario autenticado",
+                            "content": {
+                                "application/json": {
+                                    "schema": _api_response_schema(
+                                        user_schema,
+                                        "Authenticated user retrieved successfully",
+                                    )
+                                }
+                            },
+                        },
+                        "401": _error_response("Authentication required"),
+                    },
+                }
+            },
             "/api/users": {
                 "get": {
                     "tags": ["Users"],
+                    "security": bearer_security,
                     "summary": _get_summary(views.UsersCollectionView, "get", "Listar usuarios"),
                     "responses": {
                         "200": {
-                            "description": "Lista de usuarios",
+                            "description": "Usuario autenticado",
                             "content": {
                                 "application/json": {
                                     "schema": _api_response_schema(
@@ -244,11 +361,13 @@ def build_openapi_schema() -> dict[str, Any]:
                                 }
                             },
                         },
+                        "401": _error_response("Authentication required"),
                         "500": _error_response("Internal server error"),
                     },
                 },
                 "post": {
                     "tags": ["Users"],
+                    "security": bearer_security,
                     "summary": _get_summary(views.UsersCollectionView, "post", "Crear usuario"),
                     "requestBody": {
                         "required": True,
@@ -266,6 +385,7 @@ def build_openapi_schema() -> dict[str, Any]:
                             },
                         },
                         "400": _error_response("Request body must be valid JSON"),
+                        "401": _error_response("Authentication required"),
                         "409": _error_response("A user with this email already exists"),
                         "422": _error_response("Validation error", include_errors=True),
                     },
@@ -275,6 +395,7 @@ def build_openapi_schema() -> dict[str, Any]:
                 "parameters": [user_id_param],
                 "get": {
                     "tags": ["Users"],
+                    "security": bearer_security,
                     "summary": _get_summary(views.UserDetailView, "get", "Obtener usuario por ID"),
                     "responses": {
                         "200": {
@@ -287,11 +408,14 @@ def build_openapi_schema() -> dict[str, Any]:
                                 }
                             },
                         },
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User not found"),
                     },
                 },
                 "put": {
                     "tags": ["Users"],
+                    "security": bearer_security,
                     "summary": _get_summary(
                         views.UserDetailView,
                         "put",
@@ -313,6 +437,8 @@ def build_openapi_schema() -> dict[str, Any]:
                             },
                         },
                         "400": _error_response("Request body must be valid JSON"),
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User not found"),
                         "409": _error_response("A user with this email already exists"),
                         "422": _error_response("Validation error", include_errors=True),
@@ -320,6 +446,7 @@ def build_openapi_schema() -> dict[str, Any]:
                 },
                 "delete": {
                     "tags": ["Users"],
+                    "security": bearer_security,
                     "summary": _get_summary(
                         views.UserDetailView,
                         "delete",
@@ -327,6 +454,8 @@ def build_openapi_schema() -> dict[str, Any]:
                     ),
                     "responses": {
                         "204": {"description": "Usuario eliminado"},
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User not found"),
                     },
                 },
@@ -335,6 +464,7 @@ def build_openapi_schema() -> dict[str, Any]:
                 "parameters": [user_id_param],
                 "get": {
                     "tags": ["Favorite Streamers"],
+                    "security": bearer_security,
                     "summary": _get_summary(
                         views.FavoriteStreamersCollectionView,
                         "get",
@@ -352,11 +482,14 @@ def build_openapi_schema() -> dict[str, Any]:
                                 }
                             },
                         },
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User not found"),
                     },
                 },
                 "post": {
                     "tags": ["Favorite Streamers"],
+                    "security": bearer_security,
                     "summary": _get_summary(
                         views.FavoriteStreamersCollectionView,
                         "post",
@@ -378,6 +511,8 @@ def build_openapi_schema() -> dict[str, Any]:
                             },
                         },
                         "400": _error_response("Request body must be valid JSON"),
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User or Twitch streamer not found"),
                         "409": _error_response("Streamer is already in the favorites"),
                         "422": _error_response("Validation error", include_errors=True),
@@ -390,6 +525,7 @@ def build_openapi_schema() -> dict[str, Any]:
                 "parameters": [user_id_param],
                 "get": {
                     "tags": ["Favorite Streamers"],
+                    "security": bearer_security,
                     "summary": _get_summary(
                         views.FavoriteStreamersLiveView,
                         "get",
@@ -407,6 +543,8 @@ def build_openapi_schema() -> dict[str, Any]:
                                 }
                             },
                         },
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User not found"),
                         "502": _error_response("Twitch authentication/API failure"),
                         "503": _error_response("Twitch is currently unavailable"),
@@ -417,6 +555,7 @@ def build_openapi_schema() -> dict[str, Any]:
                 "parameters": [user_id_param, twitch_id_param],
                 "delete": {
                     "tags": ["Favorite Streamers"],
+                    "security": bearer_security,
                     "summary": _get_summary(
                         views.FavoriteStreamerDetailView,
                         "delete",
@@ -424,6 +563,8 @@ def build_openapi_schema() -> dict[str, Any]:
                     ),
                     "responses": {
                         "204": {"description": "Favorito eliminado"},
+                        "401": _error_response("Authentication required"),
+                        "403": _error_response("Forbidden"),
                         "404": _error_response("User or favorite streamer not found"),
                     },
                 },

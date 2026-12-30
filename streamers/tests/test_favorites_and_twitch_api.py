@@ -5,6 +5,7 @@ import httpx
 from django.db import IntegrityError
 from django.test import Client, TestCase, override_settings
 
+from streamers.auth import create_access_token
 from streamers.exceptions import ConflictError
 from streamers.models import FavoriteStreamer, User
 from streamers.services.favorite_streamer_service import FavoriteStreamerService
@@ -20,6 +21,8 @@ class FavoritesAndTwitchApiTests(TestCase):
     def setUp(self) -> None:
         self.client = Client()
         self.user = User.objects.create(name="Sebas", email="sebas@example.com", age=27)
+        token, _ = create_access_token(self.user)
+        self.auth_headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
     def _twitch_handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/oauth2/token":
@@ -88,7 +91,9 @@ class FavoritesAndTwitchApiTests(TestCase):
         return TwitchService(transport=httpx.MockTransport(handler or self._twitch_handler))
 
     def _post_json(self, url: str, data):
-        return self.client.post(url, data=json.dumps(data), content_type="application/json")
+        return self.client.post(
+            url, data=json.dumps(data), content_type="application/json", **self.auth_headers
+        )
 
     def test_twitch_endpoints(self) -> None:
         with patch("streamers.views.get_twitch_service", return_value=self._service()):
@@ -183,7 +188,9 @@ class FavoritesAndTwitchApiTests(TestCase):
     def test_favorites_full_flow_and_live_filtering(self) -> None:
         with patch("streamers.views.get_twitch_service", return_value=self._service()):
             # Empty list initially
-            empty_res = self.client.get(f"/api/users/{self.user.id}/streamers")
+            empty_res = self.client.get(
+                f"/api/users/{self.user.id}/streamers", **self.auth_headers
+            )
             self.assertEqual(empty_res.status_code, 200)
             self.assertEqual(empty_res.json()["data"], [])
 
@@ -216,43 +223,63 @@ class FavoritesAndTwitchApiTests(TestCase):
                 f"/api/users/{self.user.id}/streamers",
                 data="{bad",
                 content_type="application/json",
+                **self.auth_headers,
             )
             self.assertEqual(bad_json.status_code, 400)
 
             # List returns both
-            list_res = self.client.get(f"/api/users/{self.user.id}/streamers")
+            list_res = self.client.get(
+                f"/api/users/{self.user.id}/streamers", **self.auth_headers
+            )
             self.assertEqual(list_res.status_code, 200)
             self.assertEqual(len(list_res.json()["data"]), 2)
 
             # /live returns only Ninja (not Rubius)
-            live_res = self.client.get(f"/api/users/{self.user.id}/streamers/live")
+            live_res = self.client.get(
+                f"/api/users/{self.user.id}/streamers/live", **self.auth_headers
+            )
             self.assertEqual(live_res.status_code, 200)
             self.assertEqual(len(live_res.json()["data"]), 1)
             self.assertEqual(live_res.json()["data"][0]["username"], "ninja")
 
             # Remove favorite -> 204, second time -> 404
-            del_res = self.client.delete(f"/api/users/{self.user.id}/streamers/19571641")
+            del_res = self.client.delete(
+                f"/api/users/{self.user.id}/streamers/19571641", **self.auth_headers
+            )
             self.assertEqual(del_res.status_code, 204)
-            del_again = self.client.delete(f"/api/users/{self.user.id}/streamers/19571641")
+            del_again = self.client.delete(
+                f"/api/users/{self.user.id}/streamers/19571641", **self.auth_headers
+            )
             self.assertEqual(del_again.status_code, 404)
 
             # Now /live returns empty list
-            live_empty = self.client.get(f"/api/users/{self.user.id}/streamers/live")
+            live_empty = self.client.get(
+                f"/api/users/{self.user.id}/streamers/live", **self.auth_headers
+            )
             self.assertEqual(live_empty.status_code, 200)
             self.assertEqual(live_empty.json()["data"], [])
 
-    def test_favorites_unknown_user_returns_404(self) -> None:
+    def test_favorites_other_user_returns_403(self) -> None:
         with patch("streamers.views.get_twitch_service", return_value=self._service()):
-            self.assertEqual(self.client.get("/api/users/missing/streamers").status_code, 404)
             self.assertEqual(
-                self.client.get("/api/users/missing/streamers/live").status_code, 404
+                self.client.get("/api/users/missing/streamers", **self.auth_headers).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get(
+                    "/api/users/missing/streamers/live", **self.auth_headers
+                ).status_code,
+                403,
             )
             self.assertEqual(
                 self._post_json("/api/users/missing/streamers", {"username": "ninja"}).status_code,
-                404,
+                403,
             )
             self.assertEqual(
-                self.client.delete("/api/users/missing/streamers/19571641").status_code, 404
+                self.client.delete(
+                    "/api/users/missing/streamers/19571641", **self.auth_headers
+                ).status_code,
+                403,
             )
 
     def test_method_not_allowed_on_twitch_and_favorites_routes(self) -> None:

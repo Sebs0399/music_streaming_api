@@ -8,6 +8,7 @@ class UserAdmin(admin.ModelAdmin):
     list_display = ("id", "name", "email", "age", "created_at", "updated_at")
     search_fields = ("name", "email", "id")
     readonly_fields = ("id", "created_at", "updated_at")
+    exclude = ("password",)
 
 
 @admin.register(FavoriteStreamer)

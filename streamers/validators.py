@@ -27,6 +27,20 @@ class UserInput:
 
 
 @dataclass(frozen=True)
+class RegisterInput:
+    name: str
+    email: str
+    age: int
+    password: str
+
+
+@dataclass(frozen=True)
+class LoginInput:
+    email: str
+    password: str
+
+
+@dataclass(frozen=True)
 class FavoriteStreamerInput:
     username: str
 
@@ -114,6 +128,108 @@ def validate_user_payload(payload: dict[str, Any]) -> UserInput:
         raise ValidationApiError(errors)
 
     return UserInput(name=name, email=email, age=age)  # type: ignore[arg-type]
+
+
+def _check_password(
+    payload: dict[str, Any],
+    errors: list[dict[str, str]],
+    *,
+    min_length: int = 8,
+    max_length: int = 128,
+) -> str | None:
+    if "password" not in payload:
+        errors.append({"field": "password", "message": "Field required"})
+        return None
+    raw = payload["password"]
+    if not isinstance(raw, str):
+        errors.append({"field": "password", "message": "Input should be a valid string"})
+        return None
+    if not raw.strip():
+        errors.append({"field": "password", "message": "password must not be blank"})
+        return None
+    if len(raw) < min_length:
+        errors.append(
+            {"field": "password", "message": f"String should have at least {min_length} characters"}
+        )
+        return None
+    if len(raw) > max_length:
+        errors.append(
+            {"field": "password", "message": f"String should have at most {max_length} characters"}
+        )
+        return None
+    return raw
+
+
+def validate_register_payload(payload: dict[str, Any]) -> RegisterInput:
+    errors: list[dict[str, str]] = []
+    name = _validate_string(payload, "name", min_length=1, max_length=100, errors=errors)
+
+    email: str | None = None
+    if "email" not in payload:
+        errors.append({"field": "email", "message": "Field required"})
+    elif not isinstance(payload["email"], str):
+        errors.append({"field": "email", "message": "Input should be a valid string"})
+    else:
+        candidate = payload["email"].strip()
+        if not candidate:
+            errors.append({"field": "email", "message": "email must not be blank"})
+        elif len(candidate) > 254:
+            errors.append(
+                {"field": "email", "message": "String should have at most 254 characters"}
+            )
+        else:
+            try:
+                validate_email(candidate)
+                email = candidate
+            except ValidationError:
+                errors.append({"field": "email", "message": "value is not a valid email address"})
+
+    age: int | None = None
+    if "age" not in payload:
+        errors.append({"field": "age", "message": "Field required"})
+    else:
+        raw_age = payload["age"]
+        if isinstance(raw_age, bool) or not isinstance(raw_age, int):
+            errors.append({"field": "age", "message": "Input should be a valid integer"})
+        elif raw_age < 0:
+            errors.append({"field": "age", "message": "Input should be greater than or equal to 0"})
+        elif raw_age > 150:
+            errors.append({"field": "age", "message": "Input should be less than or equal to 150"})
+        else:
+            age = raw_age
+
+    password = _check_password(payload, errors, min_length=8, max_length=128)
+
+    if errors:
+        raise ValidationApiError(errors)
+
+    return RegisterInput(name=name, email=email, age=age, password=password)  # type: ignore[arg-type]
+
+
+def validate_login_payload(payload: dict[str, Any]) -> LoginInput:
+    errors: list[dict[str, str]] = []
+    email: str | None = None
+    if "email" not in payload:
+        errors.append({"field": "email", "message": "Field required"})
+    elif not isinstance(payload["email"], str):
+        errors.append({"field": "email", "message": "Input should be a valid string"})
+    else:
+        candidate = payload["email"].strip()
+        if not candidate:
+            errors.append({"field": "email", "message": "email must not be blank"})
+        else:
+            try:
+                validate_email(candidate)
+                email = candidate
+            except ValidationError:
+                errors.append({"field": "email", "message": "value is not a valid email address"})
+
+    password = _check_password(payload, errors, min_length=1, max_length=128)
+
+    if errors:
+        raise ValidationApiError(errors)
+
+    return LoginInput(email=email, password=password)  # type: ignore[arg-type]
 
 
 def validate_twitch_username(raw_username: str) -> str:

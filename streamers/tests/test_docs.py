@@ -23,6 +23,9 @@ class SwaggerDocsTests(SimpleTestCase):
         self.assertNotIn("servers", schema)
         expected_paths = {
             "/health",
+            "/api/auth/register",
+            "/api/auth/login",
+            "/api/auth/me",
             "/api/users",
             "/api/users/{user_id}",
             "/api/users/{user_id}/streamers",
@@ -33,6 +36,14 @@ class SwaggerDocsTests(SimpleTestCase):
             "/api/twitch/streamers/{username}/live",
         }
         self.assertEqual(set(schema["paths"].keys()), expected_paths)
+        self.assertIn("BearerAuth", schema["components"]["securitySchemes"])
+        self.assertEqual(
+            schema["paths"]["/api/auth/me"]["get"]["security"], [{"BearerAuth": []}]
+        )
+        self.assertEqual(
+            schema["paths"]["/api/users/{user_id}/streamers"]["get"]["security"],
+            [{"BearerAuth": []}],
+        )
 
     def test_all_operations_use_view_decorator_summary(self) -> None:
         from streamers import views

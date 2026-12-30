@@ -4,19 +4,24 @@ from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 
+from streamers.auth import require_auth, require_self
 from streamers.middleware import json_response
 from streamers.openapi import api_summary, build_openapi_schema, render_swagger_html
+from streamers.services.auth_service import AuthService
 from streamers.services.favorite_streamer_service import FavoriteStreamerService
 from streamers.services.twitch_service import get_twitch_service
 from streamers.services.user_service import UserService
 from streamers.validators import (
     parse_json_body,
     validate_favorite_streamer_payload,
+    validate_login_payload,
+    validate_register_payload,
     validate_search_params,
     validate_twitch_username,
     validate_user_payload,
 )
 
+auth_service = AuthService()
 user_service = UserService()
 
 
@@ -44,17 +49,63 @@ def health_view(request: HttpRequest) -> JsonResponse:
 
 
 @method_decorator(csrf_exempt, name="dispatch")
+class AuthRegisterView(View):
+    http_method_names = ["post"]
+
+    @api_summary("Registrar un nuevo usuario y obtener JWT")
+    def post(self, request: HttpRequest) -> JsonResponse:
+        payload = parse_json_body(request)
+        validated = validate_register_payload(payload)
+        result = auth_service.register(validated)
+        return json_response(
+            data=result,
+            message="User registered successfully",
+            status=201,
+        )
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AuthLoginView(View):
+    http_method_names = ["post"]
+
+    @api_summary("Iniciar sesión y obtener JWT")
+    def post(self, request: HttpRequest) -> JsonResponse:
+        payload = parse_json_body(request)
+        validated = validate_login_payload(payload)
+        result = auth_service.login(validated)
+        return json_response(
+            data=result,
+            message="Login successful",
+        )
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class AuthMeView(View):
+    http_method_names = ["get"]
+
+    @require_auth
+    @api_summary("Obtener el usuario autenticado")
+    def get(self, request: HttpRequest) -> JsonResponse:
+        return json_response(
+            data=request.auth_user.to_dict(),  # type: ignore[attr-defined]
+            message="Authenticated user retrieved successfully",
+        )
+
+
+@method_decorator(csrf_exempt, name="dispatch")
 class UsersCollectionView(View):
     http_method_names = ["get", "post"]
 
-    @api_summary("Listar todos los usuarios")
+    @require_auth
+    @api_summary("Listar el usuario autenticado")
     def get(self, request: HttpRequest) -> JsonResponse:
         return json_response(
-            data=user_service.list(),
+            data=[request.auth_user.to_dict()],  # type: ignore[attr-defined]
             message="Users retrieved successfully",
         )
 
-    @api_summary("Crear un nuevo usuario")
+    @require_auth
+    @api_summary("Crear un nuevo usuario (requiere autenticación)")
     def post(self, request: HttpRequest) -> JsonResponse:
         payload = parse_json_body(request)
         validated = validate_user_payload(payload)
@@ -70,6 +121,7 @@ class UsersCollectionView(View):
 class UserDetailView(View):
     http_method_names = ["get", "put", "delete"]
 
+    @require_self
     @api_summary("Obtener usuario por ID")
     def get(self, request: HttpRequest, user_id: str) -> JsonResponse:
         return json_response(
@@ -77,6 +129,7 @@ class UserDetailView(View):
             message="User retrieved successfully",
         )
 
+    @require_self
     @api_summary("Actualizar un usuario")
     def put(self, request: HttpRequest, user_id: str) -> JsonResponse:
         payload = parse_json_body(request)
@@ -87,6 +140,7 @@ class UserDetailView(View):
             message="User updated successfully",
         )
 
+    @require_self
     @api_summary("Eliminar usuario y sus favoritos")
     def delete(self, request: HttpRequest, user_id: str) -> HttpResponse:
         user_service.delete(user_id)
@@ -97,6 +151,7 @@ class UserDetailView(View):
 class FavoriteStreamersCollectionView(View):
     http_method_names = ["get", "post"]
 
+    @require_self
     @api_summary("Listar streamers favoritos de un usuario")
     def get(self, request: HttpRequest, user_id: str) -> JsonResponse:
         return json_response(
@@ -104,6 +159,7 @@ class FavoriteStreamersCollectionView(View):
             message="Favorite streamers retrieved successfully",
         )
 
+    @require_self
     @api_summary("Agregar un streamer favorito desde Twitch")
     def post(self, request: HttpRequest, user_id: str) -> JsonResponse:
         payload = parse_json_body(request)
@@ -120,6 +176,7 @@ class FavoriteStreamersCollectionView(View):
 class FavoriteStreamersLiveView(View):
     http_method_names = ["get"]
 
+    @require_self
     @api_summary("Listar streamers favoritos en vivo")
     def get(self, request: HttpRequest, user_id: str) -> JsonResponse:
         return json_response(
@@ -132,6 +189,7 @@ class FavoriteStreamersLiveView(View):
 class FavoriteStreamerDetailView(View):
     http_method_names = ["delete"]
 
+    @require_self
     @api_summary("Eliminar un streamer favorito")
     def delete(self, request: HttpRequest, user_id: str, twitch_id: str) -> HttpResponse:
         _favorite_service().remove(user_id, twitch_id)

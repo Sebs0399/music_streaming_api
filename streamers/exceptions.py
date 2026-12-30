@@ -20,6 +20,16 @@ class BadRequestError(AppError):
     message = "Invalid request"
 
 
+class UnauthorizedError(AppError):
+    status_code = 401
+    message = "Authentication required"
+
+
+class ForbiddenError(AppError):
+    status_code = 403
+    message = "You do not have permission to access this resource"
+
+
 class NotFoundError(AppError):
     status_code = 404
     message = "Resource not found"
