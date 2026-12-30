@@ -30,6 +30,7 @@ class User(models.Model):
     age = models.PositiveSmallIntegerField(
         validators=[MinValueValidator(0), MaxValueValidator(150)]
     )
+    password = models.CharField(max_length=128, default="", blank=True)
     created_at = models.DateTimeField(default=utc_now)
     updated_at = models.DateTimeField(default=utc_now)
 

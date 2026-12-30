@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,10 +21,17 @@ APP_ENV = os.getenv("APP_ENV", "development")
 
 DEBUG = _as_bool(os.getenv("DEBUG"), default=False)
 
-SECRET_KEY = os.getenv(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-dev-only-change-me-in-production",
-)
+_DEV_SECRET_KEY = "django-insecure-dev-only-change-me-in-production"
+_secret_key_env = os.getenv("DJANGO_SECRET_KEY", "").strip()
+
+if APP_ENV.strip().lower() == "production" and (
+    not _secret_key_env or _secret_key_env == _DEV_SECRET_KEY
+):
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY must be set to a secure value when APP_ENV=production"
+    )
+
+SECRET_KEY = _secret_key_env or _DEV_SECRET_KEY
 
 _allowed_hosts_raw = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,testserver")
 ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_raw.split(",") if h.strip()]
@@ -100,6 +108,10 @@ TWITCH_CLIENT_ID = os.getenv("TWITCH_CLIENT_ID", "")
 TWITCH_CLIENT_SECRET = os.getenv("TWITCH_CLIENT_SECRET", "")
 TWITCH_AUTH_URL = os.getenv("TWITCH_AUTH_URL", "https://id.twitch.tv/oauth2/token")
 TWITCH_API_URL = os.getenv("TWITCH_API_URL", "https://api.twitch.tv/helix")
+
+# JWT authentication configuration
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip() or SECRET_KEY
+JWT_EXPIRES_SECONDS = int(os.getenv("JWT_EXPIRES_SECONDS", "3600"))
 
 LOGGING = {
     "version": 1,
